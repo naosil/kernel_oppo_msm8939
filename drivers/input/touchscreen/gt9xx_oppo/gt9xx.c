@@ -117,8 +117,37 @@ static u32 button_map[MAX_BUTTONS];
 
 #ifdef GT9XX_SUPPORT_GESTURE
 static atomic_t double_enable;
+static atomic_t up_arrow_enable;
+static atomic_t down_arrow_enable;
+static atomic_t left_arrow_enable;
+static atomic_t right_arrow_enable;
+static atomic_t double_swipe_enable;
+static atomic_t up_swipe_enable;
+static atomic_t down_swipe_enable;
+static atomic_t left_swipe_enable;
+static atomic_t right_swipe_enable;
+static atomic_t letter_o_enable;
+static atomic_t letter_m_enable;
+static atomic_t letter_w_enable;
 //static int is_gesture_enable = 0;
 static uint32_t gesture;
+
+static inline int gtp_is_any_gesture_enabled(void)
+{
+    return atomic_read(&double_enable) ||
+           atomic_read(&up_arrow_enable) ||
+           atomic_read(&down_arrow_enable) ||
+           atomic_read(&left_arrow_enable) ||
+           atomic_read(&right_arrow_enable) ||
+           atomic_read(&double_swipe_enable) ||
+           atomic_read(&up_swipe_enable) ||
+           atomic_read(&down_swipe_enable) ||
+           atomic_read(&left_swipe_enable) ||
+           atomic_read(&right_swipe_enable) ||
+           atomic_read(&letter_o_enable) ||
+           atomic_read(&letter_m_enable) ||
+           atomic_read(&letter_w_enable);
+}
 
 
 #define DTAP_DETECT          0xCC
@@ -1154,16 +1183,83 @@ static void goodix_ts_work_func(struct work_struct *work)
                 //report Key to notify
                 if (gesture != UnkownGestrue)
                 {
+                    unsigned int keycode = 0;
 
+                    switch (gesture)
+                    {
+                        case DouTap:
+                            if (atomic_read(&double_enable))
+                                keycode = KEY_F4;
+                            break;
+                        case DownVee:
+                            if (atomic_read(&up_arrow_enable))
+                                keycode = KEY_GESTURE_UP_ARROW;
+                            break;
+                        case UpVee:
+                            if (atomic_read(&down_arrow_enable))
+                                keycode = KEY_GESTURE_DOWN_ARROW;
+                            break;
+                        case RightVee:
+                            if (atomic_read(&left_arrow_enable))
+                                keycode = KEY_GESTURE_LEFT_ARROW;
+                            break;
+                        case LeftVee:
+                            if (atomic_read(&right_arrow_enable))
+                                keycode = KEY_GESTURE_RIGHT_ARROW;
+                            break;
+                        case DouSwip:
+                            if (atomic_read(&double_swipe_enable))
+                                keycode = KEY_GESTURE_DOUBLE_SWIPE;
+                            break;
+                        case Down2UpSwip:
+                            if (atomic_read(&up_swipe_enable))
+                                keycode = KEY_GESTURE_SWIPE_UP;
+                            break;
+                        case Up2DownSwip:
+                            if (atomic_read(&down_swipe_enable))
+                                keycode = KEY_GESTURE_SWIPE_DOWN;
+                            break;
+                        case Right2LeftSwip:
+                            if (atomic_read(&left_swipe_enable))
+                                keycode = KEY_GESTURE_SWIPE_LEFT;
+                            break;
+                        case Left2RightSwip:
+                            if (atomic_read(&right_swipe_enable))
+                                keycode = KEY_GESTURE_SWIPE_RIGHT;
+                            break;
+                        case Circle:
+                            if (atomic_read(&letter_o_enable))
+                                keycode = KEY_GESTURE_CIRCLE;
+                            break;
+                        case Mgestrue:
+                            if (atomic_read(&letter_m_enable))
+                                keycode = KEY_GESTURE_M;
+                            break;
+                        case Wgestrue:
+                            if (atomic_read(&letter_w_enable))
+                                keycode = KEY_GESTURE_W;
+                            break;
+                        default:
+                            break;
+                    }
 
-                    GTP_INFO("F4 report!!!!!\n");
-                    input_report_key(ts->input_dev, KEY_F4, 1);
-                    input_sync(ts->input_dev);
-                    input_report_key(ts->input_dev, KEY_F4, 0);
-                    input_sync(ts->input_dev);
-                    //doze_status = DOZE_WAKEUP;
-                    doze_buf[2] = 0x00;
-                    gtp_i2c_write(i2c_connect_client, doze_buf, 3);
+                    if (keycode != 0)
+                    {
+                        GTP_INFO("Gesture keycode %u report!\n", keycode);
+                        input_report_key(ts->input_dev, keycode, 1);
+                        input_sync(ts->input_dev);
+                        input_report_key(ts->input_dev, keycode, 0);
+                        input_sync(ts->input_dev);
+                        //doze_status = DOZE_WAKEUP;
+                        doze_buf[2] = 0x00;
+                        gtp_i2c_write(i2c_connect_client, doze_buf, 3);
+                    }
+                    else
+                    {
+                        doze_buf[2] = 0x00;
+                        gtp_i2c_write(i2c_connect_client, doze_buf, 3);
+                        gtp_enter_doze(ts);
+                    }
                 }
             }
             else
@@ -2677,11 +2773,15 @@ static int tp_glove_check_write_func(struct file *file, const char *buffer, unsi
 
 static ssize_t tp_double_read_func(struct file *file, char __user *user_buf, size_t count, loff_t *ppos)
 {
-
     int ret = 0;
     char page[PAGESIZE];
-    printk("double tap enable is: %d\n", atomic_read(&double_enable));
-    ret = sprintf(page, "%d\n", atomic_read(&double_enable));
+    atomic_t *flag = PDE_DATA(file_inode(file));
+
+    if (!flag)
+        flag = &double_enable;
+
+    printk("gesture enable is: %d\n", atomic_read(flag));
+    ret = sprintf(page, "%d\n", atomic_read(flag));
     ret = simple_read_from_buffer(user_buf, count, ppos, page, strlen(page));
     return ret;
 }
@@ -2689,9 +2789,13 @@ static ssize_t tp_double_read_func(struct file *file, char __user *user_buf, siz
 static ssize_t tp_double_write_func(struct file *filp, const char __user *buffer, size_t count, loff_t *off)
 {
     int ret = 0;
-
+    int was_enabled, is_enabled;
     char buf[10] = {0};
     struct goodix_ts_data *ts = i2c_get_clientdata(i2c_connect_client);
+    atomic_t *flag = PDE_DATA(file_inode(filp));
+
+    if (!flag)
+        flag = &double_enable;
 
     if (count > 10)
         return count;
@@ -2707,19 +2811,21 @@ static ssize_t tp_double_write_func(struct file *filp, const char __user *buffer
     mutex_lock(&ts->io_lock);
 
     GTP_DEBUG("tp_double_write_func:buf = %d,ret = %d\n", *buf, ret);
-    if (((ret == 0 ) || (ret == 1)) && atomic_read(&double_enable) != ret)
+    was_enabled = gtp_is_any_gesture_enabled();
+    if (((ret == 0 ) || (ret == 1)) && atomic_read(flag) != ret)
     {
-        atomic_set(&double_enable, ret);
+        atomic_set(flag, ret);
     }
     else
     {
         mutex_unlock(&ts->io_lock);
         return count;
     }
+    is_enabled = gtp_is_any_gesture_enabled();
 
-    if (ts->gtp_is_suspend)
+    if (ts->gtp_is_suspend && was_enabled != is_enabled)
     {
-        switch (ret)
+        switch (is_enabled)
         {
             case 0:
                 GTP_DEBUG("tp_guesture_func will be disable\n");
@@ -3183,6 +3289,18 @@ static s8 gtp_request_input_dev(struct goodix_ts_data *ts)
 #if GTP_GESTURE_WAKEUP
     input_set_capability(ts->input_dev, EV_KEY, KEY_POWER);
     set_bit(KEY_F4 , ts->input_dev->keybit);
+    set_bit(KEY_GESTURE_CIRCLE, ts->input_dev->keybit);
+    set_bit(KEY_GESTURE_DOUBLE_SWIPE, ts->input_dev->keybit);
+    set_bit(KEY_GESTURE_DOWN_ARROW, ts->input_dev->keybit);
+    set_bit(KEY_GESTURE_LEFT_ARROW, ts->input_dev->keybit);
+    set_bit(KEY_GESTURE_RIGHT_ARROW, ts->input_dev->keybit);
+    set_bit(KEY_GESTURE_UP_ARROW, ts->input_dev->keybit);
+    set_bit(KEY_GESTURE_SWIPE_RIGHT, ts->input_dev->keybit);
+    set_bit(KEY_GESTURE_SWIPE_LEFT, ts->input_dev->keybit);
+    set_bit(KEY_GESTURE_SWIPE_DOWN, ts->input_dev->keybit);
+    set_bit(KEY_GESTURE_SWIPE_UP, ts->input_dev->keybit);
+    set_bit(KEY_GESTURE_W, ts->input_dev->keybit);
+    set_bit(KEY_GESTURE_M, ts->input_dev->keybit);
 #endif
 
 #if GTP_CHANGE_X2Y
@@ -4212,12 +4330,24 @@ static int init_gt9xx_proc(void)
 #ifdef GT9XX_SUPPORT_GESTURE
     if (is_project(OPPO_15109))
     {
-        prEntry_double_tap = proc_create( "double_tap_enable", 0666, prEntry_tp, &tp_double_proc_fops);
+        prEntry_double_tap = proc_create_data("double_tap_enable", 0666, prEntry_tp, &tp_double_proc_fops, &double_enable);
         if (prEntry_double_tap == NULL)
         {
             ret = -ENOMEM;
             printk(KERN_INFO"init_gt9xx_proc: Couldn't create proc entry\n");
         }
+        proc_create_data("up_arrow_enable", 0660, prEntry_tp, &tp_double_proc_fops, &up_arrow_enable);
+        proc_create_data("down_arrow_enable", 0660, prEntry_tp, &tp_double_proc_fops, &down_arrow_enable);
+        proc_create_data("left_arrow_enable", 0660, prEntry_tp, &tp_double_proc_fops, &left_arrow_enable);
+        proc_create_data("right_arrow_enable", 0660, prEntry_tp, &tp_double_proc_fops, &right_arrow_enable);
+        proc_create_data("double_swipe_enable", 0660, prEntry_tp, &tp_double_proc_fops, &double_swipe_enable);
+        proc_create_data("up_swipe_enable", 0660, prEntry_tp, &tp_double_proc_fops, &up_swipe_enable);
+        proc_create_data("down_swipe_enable", 0660, prEntry_tp, &tp_double_proc_fops, &down_swipe_enable);
+        proc_create_data("left_swipe_enable", 0660, prEntry_tp, &tp_double_proc_fops, &left_swipe_enable);
+        proc_create_data("right_swipe_enable", 0660, prEntry_tp, &tp_double_proc_fops, &right_swipe_enable);
+        proc_create_data("letter_o_enable", 0660, prEntry_tp, &tp_double_proc_fops, &letter_o_enable);
+        proc_create_data("letter_m_enable", 0660, prEntry_tp, &tp_double_proc_fops, &letter_m_enable);
+        proc_create_data("letter_w_enable", 0660, prEntry_tp, &tp_double_proc_fops, &letter_w_enable);
     }
     prEntry_coodinate = proc_create("coordinate", 0444, prEntry_tp, &coordinate_proc_fops);
     if (prEntry_coodinate == NULL)
@@ -4517,6 +4647,18 @@ static int goodix_ts_probe(struct i2c_client *client, const struct i2c_device_id
 
 #ifdef GT9XX_SUPPORT_GESTURE
     atomic_set(&double_enable, 0);
+    atomic_set(&up_arrow_enable, 0);
+    atomic_set(&down_arrow_enable, 0);
+    atomic_set(&left_arrow_enable, 0);
+    atomic_set(&right_arrow_enable, 0);
+    atomic_set(&double_swipe_enable, 0);
+    atomic_set(&up_swipe_enable, 0);
+    atomic_set(&down_swipe_enable, 0);
+    atomic_set(&left_swipe_enable, 0);
+    atomic_set(&right_swipe_enable, 0);
+    atomic_set(&letter_o_enable, 0);
+    atomic_set(&letter_m_enable, 0);
+    atomic_set(&letter_w_enable, 0);
 #endif
 
 #ifdef GT9XX_SUPPORT_GLOVES_MODE
@@ -4640,7 +4782,7 @@ static int goodix_ts_suspend(struct device *dev)
 
 #if GTP_GESTURE_WAKEUP
 #ifdef GT9XX_SUPPORT_GESTURE
-    if (atomic_read(&double_enable))
+    if (gtp_is_any_gesture_enabled())
 #else
     if (ts->pdata->dbl_clk_wakeup)
 #endif
@@ -4727,7 +4869,7 @@ static void speedup_goodix_resume(struct work_struct *work)
 
 #if GTP_GESTURE_WAKEUP
 #ifdef GT9XX_SUPPORT_GESTURE
-    if (atomic_read(&double_enable))
+    if (gtp_is_any_gesture_enabled())
 #else
     if (ts->pdata->dbl_clk_wakeup)
 #endif
