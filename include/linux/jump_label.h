@@ -203,7 +203,7 @@ jump_label_rate_limit(struct static_key_deferred *key,
 #define STATIC_KEY_INIT STATIC_KEY_INIT_FALSE
 #define jump_label_enabled static_key_enabled
 
-static inline bool static_key_enabled(struct static_key *key)
+static inline bool __static_key_enabled(struct static_key *key)
 {
 	return (atomic_read(&key->enabled) > 0);
 }
@@ -223,5 +223,39 @@ static inline void static_key_disable(struct static_key *key)
 	if (count)
 		static_key_slow_dec(key);
 }
+
+/* Register jump label shim */
+struct static_key_false {
+	struct static_key key;
+};
+
+struct static_key_true {
+	struct static_key key;
+};
+
+#define STATIC_KEY_FALSE_INIT	{ .key = STATIC_KEY_INIT_FALSE }
+#define STATIC_KEY_TRUE_INIT	{ .key = STATIC_KEY_INIT_TRUE }
+
+#define DEFINE_STATIC_KEY_FALSE(name)					\
+	struct static_key_false name = STATIC_KEY_FALSE_INIT
+
+#define DEFINE_STATIC_KEY_TRUE(name)					\
+	struct static_key_true name = STATIC_KEY_TRUE_INIT
+
+#define DECLARE_STATIC_KEY_FALSE(name)					\
+	extern struct static_key_false name
+
+#define DECLARE_STATIC_KEY_TRUE(name)					\
+	extern struct static_key_true name
+
+#define static_key_enabled(x)		__static_key_enabled((struct static_key *)(x))
+
+#define static_branch_unlikely(x)	unlikely(static_key_false(&(x)->key))
+#define static_branch_likely(x)		likely(static_key_true(&(x)->key))
+
+#define static_branch_inc(x)		static_key_slow_inc(&(x)->key)
+#define static_branch_dec(x)		static_key_slow_dec(&(x)->key)
+#define static_branch_enable(x)		static_key_slow_inc(&(x)->key)
+#define static_branch_disable(x)	static_key_slow_dec(&(x)->key)
 
 #endif	/* _LINUX_JUMP_LABEL_H */

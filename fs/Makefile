@@ -131,3 +131,11 @@ obj-$(CONFIG_EFIVAR_FS)		+= efivarfs/
 
 # Patched by YAFFS
 obj-$(CONFIG_YAFFS_FS)		+= yaffs2/
+
+# SUSFS
+obj-$(CONFIG_KSU_SUSFS)		+= susfs.o
+# susfs: kernel_read() changed signature in v4.14; some 4.9 backport the new one.
+# Detect by signature, not by version.
+ifeq ($(shell grep -q "ssize_t kernel_read" $(srctree)/fs/read_write.c $(srctree)/fs/exec.c 2>/dev/null; echo $$?),0)
+CFLAGS_susfs.o += -DSUSFS_KERNEL_READ_NEW
+endif

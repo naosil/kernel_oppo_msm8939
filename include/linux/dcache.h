@@ -252,6 +252,12 @@ extern void d_genocide(struct dentry *);
 extern void d_tmpfile(struct dentry *, struct inode *);
 
 extern struct dentry *d_find_alias(struct inode *);
+
+/* Register d_backing_inode shim */
+static inline struct inode *d_backing_inode(const struct dentry *upper)
+{
+	return upper->d_inode;
+}
 extern void d_prune_aliases(struct inode *);
 
 /* test whether we have any submounts in a subdir tree */
