@@ -17,6 +17,7 @@
 
 #include <asm/uaccess.h>
 #include <asm/unistd.h>
+#include "mount.h"
 
 void generic_fillattr(struct inode *inode, struct kstat *stat)
 {
@@ -425,6 +426,123 @@ SYSCALL_DEFINE4(fstatat64, int, dfd, const char __user *, filename,
 	return cp_new_stat64(&stat, statbuf);
 }
 #endif /* __ARCH_WANT_STAT64 || __ARCH_WANT_COMPAT_STAT64 */
+
+struct kstatx {
+	struct kstat	stat;
+	u32		result_mask;
+	u64		attributes;
+	u64		attributes_mask;
+	u64		mnt_id;
+};
+
+static int vfs_statx(int dfd, const char __user *filename, int flags,
+		     struct kstatx *ksx, u32 request_mask)
+{
+	struct path path;
+	int error = -EINVAL;
+	unsigned int lookup_flags = 0;
+
+	if ((flags & ~(AT_SYMLINK_NOFOLLOW | AT_NO_AUTOMOUNT |
+		       AT_EMPTY_PATH | AT_STATX_SYNC_TYPE)) != 0)
+		return -EINVAL;
+	if ((flags & AT_STATX_SYNC_TYPE) == AT_STATX_SYNC_TYPE)
+		return -EINVAL;
+
+	if (!(flags & AT_SYMLINK_NOFOLLOW))
+		lookup_flags |= LOOKUP_FOLLOW;
+	if (flags & AT_EMPTY_PATH)
+		lookup_flags |= LOOKUP_EMPTY;
+retry:
+	error = user_path_at(dfd, filename, lookup_flags, &path);
+	if (error)
+		goto out;
+
+	error = vfs_getattr(&path, &ksx->stat);
+	if (!error) {
+		struct inode *inode = path.dentry->d_inode;
+
+		ksx->result_mask = STATX_BASIC_STATS;
+		ksx->attributes = 0;
+		ksx->attributes_mask = STATX_ATTR_MOUNT_ROOT |
+				       STATX_ATTR_AUTOMOUNT;
+		ksx->mnt_id = 0;
+
+		if (path.mnt->mnt_root == path.dentry)
+			ksx->attributes |= STATX_ATTR_MOUNT_ROOT;
+		if (IS_AUTOMOUNT(inode))
+			ksx->attributes |= STATX_ATTR_AUTOMOUNT;
+
+		if (request_mask & STATX_MNT_ID_UNIQUE) {
+			ksx->mnt_id = real_mount(path.mnt)->mnt_id_unique;
+			ksx->result_mask |= STATX_MNT_ID_UNIQUE;
+		} else if (request_mask & STATX_MNT_ID) {
+			ksx->mnt_id = (u64)(unsigned int)real_mount(path.mnt)->mnt_id;
+			ksx->result_mask |= STATX_MNT_ID;
+		}
+	}
+	path_put(&path);
+	if (retry_estale(error, lookup_flags)) {
+		lookup_flags |= LOOKUP_REVAL;
+		goto retry;
+	}
+out:
+	return error;
+}
+
+static long cp_statx(const struct kstatx *ksx, struct statx __user *buffer)
+{
+	const struct kstat *stat = &ksx->stat;
+	struct statx tmp;
+
+	BUILD_BUG_ON(sizeof(struct statx) != 256);
+	BUILD_BUG_ON(offsetof(struct statx, stx_attributes_mask) != 0x38);
+	BUILD_BUG_ON(offsetof(struct statx, stx_mnt_id) != 0x90);
+
+	memset(&tmp, 0, sizeof(tmp));
+
+	tmp.stx_mask = ksx->result_mask;
+	tmp.stx_blksize = stat->blksize;
+	tmp.stx_attributes = ksx->attributes;
+	tmp.stx_nlink = stat->nlink;
+	tmp.stx_uid = from_kuid_munged(current_user_ns(), stat->uid);
+	tmp.stx_gid = from_kgid_munged(current_user_ns(), stat->gid);
+	tmp.stx_mode = stat->mode;
+	tmp.stx_ino = stat->ino;
+	tmp.stx_size = stat->size;
+	tmp.stx_blocks = stat->blocks;
+	tmp.stx_attributes_mask = ksx->attributes_mask;
+	tmp.stx_atime.tv_sec = stat->atime.tv_sec;
+	tmp.stx_atime.tv_nsec = stat->atime.tv_nsec;
+	tmp.stx_ctime.tv_sec = stat->ctime.tv_sec;
+	tmp.stx_ctime.tv_nsec = stat->ctime.tv_nsec;
+	tmp.stx_mtime.tv_sec = stat->mtime.tv_sec;
+	tmp.stx_mtime.tv_nsec = stat->mtime.tv_nsec;
+	tmp.stx_rdev_major = MAJOR(stat->rdev);
+	tmp.stx_rdev_minor = MINOR(stat->rdev);
+	tmp.stx_dev_major = MAJOR(stat->dev);
+	tmp.stx_dev_minor = MINOR(stat->dev);
+	tmp.stx_mnt_id = ksx->mnt_id;
+
+	return copy_to_user(buffer, &tmp, sizeof(tmp)) ? -EFAULT : 0;
+}
+
+SYSCALL_DEFINE5(statx,
+		int, dfd, const char __user *, filename, unsigned, flags,
+		unsigned int, mask,
+		struct statx __user *, buffer)
+{
+	struct kstatx ksx;
+	int ret;
+
+	if (mask & STATX__RESERVED)
+		return -EINVAL;
+
+	ret = vfs_statx(dfd, filename, flags, &ksx, mask);
+	if (ret)
+		return ret;
+
+	return cp_statx(&ksx, buffer);
+}
 
 /* Caller is here responsible for sufficient locking (ie. inode->i_lock) */
 void __inode_add_bytes(struct inode *inode, loff_t bytes)

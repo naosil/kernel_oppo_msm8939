@@ -34,6 +34,7 @@ static DEFINE_IDA(mnt_id_ida);
 static DEFINE_IDA(mnt_group_ida);
 static DEFINE_SPINLOCK(mnt_id_lock);
 static int mnt_id_start = 0;
+static u64 mnt_id_unique;
 static int mnt_group_start = 1;
 
 static struct list_head *mount_hashtable __read_mostly;
@@ -77,8 +78,10 @@ retry:
 	ida_pre_get(&mnt_id_ida, GFP_KERNEL);
 	spin_lock(&mnt_id_lock);
 	res = ida_get_new_above(&mnt_id_ida, mnt_id_start, &mnt->mnt_id);
-	if (!res)
+	if (!res) {
 		mnt_id_start = mnt->mnt_id + 1;
+		mnt->mnt_id_unique = ++mnt_id_unique;
+	}
 	spin_unlock(&mnt_id_lock);
 	if (res == -EAGAIN)
 		goto retry;

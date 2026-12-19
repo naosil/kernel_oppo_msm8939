@@ -395,6 +395,18 @@
 		CALL(sys_seccomp)
 		CALL(sys_getrandom)
 /* 385 */	CALL(sys_memfd_create)
+		CALL(sys_ni_syscall)		/* 386 reserved sys_bpf       */
+		CALL(sys_ni_syscall)		/* 387 reserved sys_execveat  */
+		CALL(sys_ni_syscall)		/* 388 reserved sys_userfaultfd */
+		CALL(sys_ni_syscall)		/* 389 reserved sys_membarrier */
+/* 390 */	CALL(sys_ni_syscall)		/* 390 reserved sys_mlock2    */
+		CALL(sys_ni_syscall)		/* 391 reserved sys_copy_file_range */
+		CALL(sys_ni_syscall)		/* 392 reserved sys_preadv2   */
+		CALL(sys_ni_syscall)		/* 393 reserved sys_pwritev2  */
+		CALL(sys_ni_syscall)		/* 394 reserved sys_pkey_mprotect */
+/* 395 */	CALL(sys_ni_syscall)		/* 395 reserved sys_pkey_alloc */
+		CALL(sys_ni_syscall)		/* 396 reserved sys_pkey_free */
+		CALL(sys_statx)
 
 #ifndef syscalls_counted
 .equ syscalls_padding, ((NR_syscalls + 3) & ~3) - NR_syscalls

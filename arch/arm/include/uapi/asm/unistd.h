@@ -414,6 +414,8 @@
 #define __NR_seccomp			(__NR_SYSCALL_BASE+383)
 #define __NR_getrandom			(__NR_SYSCALL_BASE+384)
 #define __NR_memfd_create		(__NR_SYSCALL_BASE+385)
+/* Backporting statx, skip 386..396 (bpf..pkey_free) */
+#define __NR_statx			(__NR_SYSCALL_BASE+397)
 
 /*
  * The following SWIs are ARM private.
