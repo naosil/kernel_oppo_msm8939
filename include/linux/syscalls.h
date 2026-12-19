@@ -46,6 +46,7 @@ struct shmid_ds;
 struct sockaddr;
 struct stat;
 struct stat64;
+struct statx;
 struct statfs;
 struct statfs64;
 struct __sysctl_args;
@@ -756,6 +757,8 @@ asmlinkage long sys_newfstatat(int dfd, const char __user *filename,
 			       struct stat __user *statbuf, int flag);
 asmlinkage long sys_fstatat64(int dfd, const char __user *filename,
 			       struct stat64 __user *statbuf, int flag);
+asmlinkage long sys_statx(int dfd, const char __user *filename, unsigned flags,
+			  unsigned int mask, struct statx __user *buffer);
 asmlinkage long sys_readlinkat(int dfd, const char __user *path, char __user *buf,
 			       int bufsiz);
 asmlinkage long sys_utimensat(int dfd, const char __user *filename,
